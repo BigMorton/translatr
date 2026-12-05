@@ -2,10 +2,24 @@
 
 import React, { useState, ChangeEvent, DragEvent } from "react";
 
+type DeliveryTier = "qes_pdf" | "paper_from_scan" | "paper_from_original";
+
+interface PageBreakdown {
+  page_number: number;
+  used_ocr: boolean;
+  source_type: string;
+  character_count: number;
+  image_count: number;
+  signature_count: number;
+  table_count: number;
+  stamp_buffer_chars: number;
+  confidence: number;
+}
+
 interface FileQuoteResponse {
   filename: string;
   source_type: string;
-  used_ocr: bool;
+  used_ocr: boolean;
   physical_pages: number;
   raw_character_count: number;
   adjusted_character_count: number;
@@ -18,13 +32,39 @@ interface FileQuoteResponse {
   gross_total: number;
   estimated_working_days: number;
   is_empty: boolean;
+  stamp_buffer_chars: number;
+  annotated_page_count: number;
+  per_page_stamp_buffers: number[];
+  pages: PageBreakdown[];
+  delivery_tier: DeliveryTier;
+  shipping_fee: number;
+  legal_warnings: string[];
 }
+
+const DELIVERY_OPTIONS: { value: DeliveryTier; label: string; hint: string }[] = [
+  {
+    value: "qes_pdf",
+    label: "QES PDF (Electronic)",
+    hint: "Qualified Electronic Signature — no shipping",
+  },
+  {
+    value: "paper_from_scan",
+    label: "Paper from Scan/Copy",
+    hint: "Shipped via InPost/courier — certified from scan",
+  },
+  {
+    value: "paper_from_original",
+    label: "Paper from Original",
+    hint: "Shipped — requires physical original",
+  },
+];
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [languagePair, setLanguagePair] = useState<string>("en_to_pl");
   const [urgency, setUrgency] = useState<string>("standard");
   const [hasStamps, setHasStamps] = useState<boolean>(false);
+  const [deliveryTier, setDeliveryTier] = useState<DeliveryTier>("qes_pdf");
 
   const [loading, setLoading] = useState<boolean>(false);
   const [result, setResult] = useState<FileQuoteResponse | null>(null);
@@ -59,6 +99,7 @@ export default function Home() {
     formData.append("language_pair", languagePair);
     formData.append("urgency", urgency);
     formData.append("has_stamps", String(hasStamps));
+    formData.append("delivery_tier", deliveryTier);
 
     try {
       const response = await fetch("http://localhost:8000/api/v1/quote/file", {
@@ -73,8 +114,8 @@ export default function Home() {
 
       const data: FileQuoteResponse = await response.json();
       setResult(data);
-    } catch (err: any) {
-      setError(err.message || "An unexpected error occurred.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "An unexpected error occurred.");
     } finally {
       setLoading(false);
     }
@@ -83,7 +124,7 @@ export default function Home() {
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center py-12 px-4 sm:px-6">
       <div className="w-full max-w-4xl space-y-8">
-        
+
         {/* Header */}
         <div className="text-center space-y-2">
           <h1 className="text-4xl font-extrabold tracking-tight bg-gradient-to-r from-blue-400 to-indigo-300 bg-clip-text text-transparent">
@@ -96,7 +137,7 @@ export default function Home() {
 
         {/* Form Controls */}
         <form onSubmit={handleSubmit} className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl space-y-6">
-          
+
           {/* Drag & Drop Area */}
           <div
             onDragOver={(e) => e.preventDefault()}
@@ -122,7 +163,7 @@ export default function Home() {
 
           {/* Pricing Options Grid */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
-            
+
             {/* Language Pair */}
             <div className="space-y-2">
               <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
@@ -152,7 +193,7 @@ export default function Home() {
                 className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 <option value="standard">Standard (3–5 Days)</option>
-                <option value="urgent">Urgent (48 Hours, +25%)</option>
+                <option value="priority">Urgent (48 Hours, +25%)</option>
                 <option value="express">Express (24 Hours, +50%)</option>
               </select>
             </div>
@@ -167,10 +208,40 @@ export default function Home() {
                 className="h-4 w-4 rounded border-slate-700 bg-slate-800 text-indigo-600 focus:ring-indigo-500 focus:ring-offset-slate-900 cursor-pointer"
               />
               <label htmlFor="hasStamps" className="text-sm text-slate-300 cursor-pointer select-none">
-                Official seals / stamps (+250 char allowance)
+                Official seals / stamps (manual override)
               </label>
             </div>
 
+          </div>
+
+          {/* Delivery Tier Selector */}
+          <div className="space-y-2 pt-2">
+            <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+              Statutory Delivery Method
+            </label>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {DELIVERY_OPTIONS.map((opt) => (
+                <label
+                  key={opt.value}
+                  className={`cursor-pointer rounded-lg border p-3 transition-colors ${
+                    deliveryTier === opt.value
+                      ? "border-indigo-500 bg-indigo-950/40"
+                      : "border-slate-700 bg-slate-800/50 hover:border-slate-600"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="delivery_tier"
+                    value={opt.value}
+                    checked={deliveryTier === opt.value}
+                    onChange={() => setDeliveryTier(opt.value)}
+                    className="sr-only"
+                  />
+                  <p className="text-sm font-medium text-slate-200">{opt.label}</p>
+                  <p className="text-xs text-slate-500 mt-1">{opt.hint}</p>
+                </label>
+              ))}
+            </div>
           </div>
 
           {/* Submit Button */}
@@ -197,13 +268,13 @@ export default function Home() {
               <div>
                 <h3 className="text-lg font-bold text-slate-100">{result.filename}</h3>
                 <p className="text-xs text-slate-400">
-                  Type: <span className="text-slate-200 capitalize">{result.source_type.replace("_", " ")}</span> | 
-                  Physical Pages: <span className="text-slate-200">{result.physical_pages}</span> | 
-                  OCR Used: <span className="text-slate-200">{result.used_ocr ? "Yes (Google Cloud)" : "No (Digital Text)"}</span>
+                  Type: <span className="text-slate-200 capitalize">{result.source_type.replace("_", " ")}</span> |
+                  Physical Pages: <span className="text-slate-200">{result.physical_pages}</span> |
+                  OCR Used: <span className="text-slate-200">{result.used_ocr ? "Yes" : "No (Digital Text)"}</span>
                 </p>
               </div>
               <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-950 border border-emerald-800 text-emerald-400">
-                Ready for Sworn Certification
+                Automated estimate — pending translator verification
               </span>
             </div>
 
@@ -227,11 +298,41 @@ export default function Home() {
               </div>
             </div>
 
+            {/* Per-Page Breakdown */}
+            {result.pages.length > 1 && (
+              <div className="bg-slate-950/50 border border-slate-800 rounded-lg p-4">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Per-Page Breakdown</p>
+                <div className="space-y-1 text-xs">
+                  {result.pages.map((p) => (
+                    <div key={p.page_number} className="flex justify-between text-slate-400">
+                      <span>Page {p.page_number} — {p.used_ocr ? "OCR" : "local"} ({p.character_count} chars)</span>
+                      <span>{p.stamp_buffer_chars > 0 ? `+${p.stamp_buffer_chars} stamp buffer` : "no annotations"}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Legal Warnings */}
+            {result.legal_warnings.length > 0 && (
+              <div className="bg-amber-950/40 border border-amber-800/60 rounded-lg p-4 space-y-1">
+                {result.legal_warnings.map((w, i) => (
+                  <p key={i} className="text-xs text-amber-300">⚠ {w}</p>
+                ))}
+              </div>
+            )}
+
             {/* Financial Summary */}
             <div className="bg-slate-950 border border-slate-800/80 rounded-lg p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
               <div className="text-xs text-slate-400 space-y-1">
                 <div>Base Rate: <span className="text-slate-200 font-medium">{result.base_rate_per_page.toFixed(2)} PLN / statutory page</span></div>
                 <div>Urgency Multiplier: <span className="text-slate-200 font-medium">{result.urgency_multiplier}x</span></div>
+                {result.stamp_buffer_chars > 0 && (
+                  <div>Stamp Buffer: <span className="text-slate-200 font-medium">+{result.stamp_buffer_chars} chars ({result.annotated_page_count} annotated page{result.annotated_page_count !== 1 ? "s" : ""})</span></div>
+                )}
+                <div>Delivery: <span className="text-slate-200 font-medium capitalize">{result.delivery_tier.replace(/_/g, " ")}</span>
+                  {result.shipping_fee > 0 && <span className="text-slate-200 font-medium"> (+{result.shipping_fee.toFixed(2)} PLN shipping)</span>}
+                </div>
                 <div>Net Subtotal: <span className="text-slate-200 font-medium">{result.net_total.toFixed(2)} PLN</span></div>
                 <div>VAT (23%): <span className="text-slate-200 font-medium">{result.vat_amount.toFixed(2)} PLN</span></div>
               </div>
