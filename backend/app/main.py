@@ -1,4 +1,5 @@
 import os
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -14,8 +15,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.services.counter import calculate_sworn_pages
-from app.services.extractor import process_document
+from app.services.extractor import (
+    STAMP_BUFFER_PER_ANNOTATED_PAGE,
+    process_document,
+)
 from app.services.pricing import (
+    DeliveryTier,
     LanguagePair,
     PricingEstimate,
     TurnaroundUrgency,
@@ -46,6 +51,18 @@ class SwornPageBreakdown(BaseModel):
     characters_per_sworn_page: int
 
 
+class PageBreakdown(BaseModel):
+    page_number: int
+    used_ocr: bool
+    source_type: str
+    character_count: int
+    image_count: int
+    signature_count: int
+    table_count: int
+    stamp_buffer_chars: int
+    confidence: float
+
+
 class FileQuoteResponse(BaseModel):
     filename: str
     source_type: str
@@ -62,6 +79,13 @@ class FileQuoteResponse(BaseModel):
     gross_total: float
     estimated_working_days: int
     is_empty: bool
+    stamp_buffer_chars: int
+    annotated_page_count: int
+    per_page_stamp_buffers: list[int]
+    pages: list[PageBreakdown]
+    delivery_tier: DeliveryTier
+    shipping_fee: float
+    legal_warnings: list[str]
 
 
 @app.get("/health")
@@ -85,6 +109,7 @@ async def quote_document_file(
     language_pair: LanguagePair = Form(LanguagePair.EN_TO_PL),
     urgency: TurnaroundUrgency = Form(TurnaroundUrgency.STANDARD),
     has_stamps: bool = Form(False),
+    delivery_tier: DeliveryTier = Form(DeliveryTier.QES_PDF),
 ) -> FileQuoteResponse:
     if not file.filename:
         raise HTTPException(
@@ -116,11 +141,19 @@ async def quote_document_file(
     raw_char_count = len(extraction.text)
     word_count = len(extraction.text.split())
 
+    # Per-page dynamic stamp buffer from detected annotations, with manual
+    # override: if the user explicitly flags stamps, ensure at least one
+    # standard buffer is applied.
+    stamp_buffer = extraction.total_stamp_buffer_chars
+    if has_stamps and stamp_buffer == 0:
+        stamp_buffer = STAMP_BUFFER_PER_ANNOTATED_PAGE
+
     pricing: PricingEstimate = calculate_quote(
         raw_characters=raw_char_count,
         language_pair=language_pair,
         urgency=urgency,
-        has_stamps_and_signatures=has_stamps,
+        stamp_buffer_chars=stamp_buffer,
+        delivery_tier=delivery_tier,
     )
 
     return FileQuoteResponse(
@@ -139,4 +172,24 @@ async def quote_document_file(
         gross_total=pricing.gross_total,
         estimated_working_days=pricing.estimated_working_days,
         is_empty=len(extraction.text.strip()) == 0,
+        stamp_buffer_chars=pricing.stamp_buffer_chars,
+        annotated_page_count=extraction.annotated_page_count,
+        per_page_stamp_buffers=extraction.per_page_stamp_buffers,
+        pages=[
+            PageBreakdown(
+                page_number=p.page_number,
+                used_ocr=p.used_ocr,
+                source_type=p.source_type,
+                character_count=len(p.text),
+                image_count=p.image_count,
+                signature_count=p.signature_count,
+                table_count=p.table_count,
+                stamp_buffer_chars=p.stamp_buffer_chars,
+                confidence=p.confidence,
+            )
+            for p in extraction.pages
+        ],
+        delivery_tier=pricing.delivery_tier,
+        shipping_fee=pricing.shipping_fee,
+        legal_warnings=pricing.legal_warnings,
     )

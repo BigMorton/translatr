@@ -5,6 +5,10 @@ from typing import Any, Protocol
 
 from pypdf import PdfReader, PdfWriter
 
+# Character allowance added per page that contains detected stamps / seals /
+# signatures (statutory annotation buffer under Ustawa o zawodzie tłumacza).
+STAMP_BUFFER_PER_ANNOTATED_PAGE = 250
+
 
 @dataclass
 class PageResult:
@@ -18,6 +22,16 @@ class PageResult:
     signature_count: int = 0
     table_count: int = 0
     confidence: float = 1.0
+
+    @property
+    def has_annotations(self) -> bool:
+        """True when the page contains detected stamps, seals, or signatures."""
+        return self.image_count > 0 or self.signature_count > 0
+
+    @property
+    def stamp_buffer_chars(self) -> int:
+        """Character buffer for statutory annotations on this page."""
+        return STAMP_BUFFER_PER_ANNOTATED_PAGE if self.has_annotations else 0
 
 
 @dataclass
@@ -33,6 +47,21 @@ class ExtractionResult:
     def text(self) -> str:
         """Aggregated text from all pages (backward-compatible flat string)."""
         return "\n\n".join(p.text for p in self.pages if p.text.strip()).strip()
+
+    @property
+    def per_page_stamp_buffers(self) -> list[int]:
+        """Per-page stamp character buffers (one entry per page)."""
+        return [p.stamp_buffer_chars for p in self.pages]
+
+    @property
+    def total_stamp_buffer_chars(self) -> int:
+        """Sum of all per-page stamp buffers."""
+        return sum(self.per_page_stamp_buffers)
+
+    @property
+    def annotated_page_count(self) -> int:
+        """Number of pages with detected stamps / seals / signatures."""
+        return sum(1 for p in self.pages if p.has_annotations)
 
 
 class OcrEngine(Protocol):

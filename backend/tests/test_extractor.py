@@ -329,3 +329,80 @@ def test_extraction_result_text_property_aggregates_pages():
 
     assert "Alpha" in res.text
     assert "Beta OCR page" in res.text
+
+
+# ---------------------------------------------------------------------------
+# Per-page stamp buffer derivation
+# ---------------------------------------------------------------------------
+
+
+def test_page_without_annotations_has_zero_stamp_buffer():
+    pdf_bytes = _build_pdf(
+        [
+            {
+                "text": "Clean digital page with enough text to pass threshold",
+                "has_image": False,
+            },
+        ]
+    )
+    res = process_document(pdf_bytes, "clean.pdf")
+    assert res.pages[0].stamp_buffer_chars == 0
+    assert res.pages[0].has_annotations is False
+    assert res.total_stamp_buffer_chars == 0
+    assert res.annotated_page_count == 0
+    assert res.per_page_stamp_buffers == [0]
+
+
+def test_page_with_image_gets_stamp_buffer():
+    pdf_bytes = _build_pdf(
+        [
+            {
+                "text": "Digital page with text and an embedded stamp image",
+                "has_image": True,
+            },
+        ]
+    )
+    mock_ocr = MockOcrEngine(stub_text="OCR text", stub_images=1)
+    res = process_document(pdf_bytes, "stamped.pdf", ocr_engine=mock_ocr)
+
+    assert res.pages[0].has_annotations is True
+    assert res.pages[0].stamp_buffer_chars == 250
+    assert res.total_stamp_buffer_chars == 250
+    assert res.annotated_page_count == 1
+
+
+def test_hybrid_pdf_per_page_buffers():
+    """Page 1 clean (0), Page 2 with stamp image (250), Page 3 blank scan (0)."""
+    pdf_bytes = _build_pdf(
+        [
+            {
+                "text": "Page one digital text with plenty of characters to exceed the threshold",
+                "has_image": False,
+            },
+            {
+                "text": "Page two digital text but with an embedded stamp image present",
+                "has_image": True,
+            },
+            {"text": "", "has_image": False},
+        ]
+    )
+    mock_ocr = MockOcrEngine(stub_text="OCR text", stub_images=1, stub_signatures=1)
+    res = process_document(pdf_bytes, "hybrid.pdf", ocr_engine=mock_ocr)
+
+    assert res.per_page_stamp_buffers == [0, 250, 250]
+    assert res.total_stamp_buffer_chars == 500
+    assert res.annotated_page_count == 2
+
+
+def test_ocr_detected_signature_also_triggers_buffer():
+    """Even without a page image, OCR-detected signatures should trigger buffer."""
+    pdf_bytes = _build_pdf([{"text": "", "has_image": False}])
+    mock_ocr = MockOcrEngine(
+        stub_text="Scanned page with signature",
+        stub_signatures=1,
+    )
+    res = process_document(pdf_bytes, "signed.pdf", ocr_engine=mock_ocr)
+
+    assert res.pages[0].signature_count == 1
+    assert res.pages[0].has_annotations is True
+    assert res.pages[0].stamp_buffer_chars == 250
